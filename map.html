@@ -1212,8 +1212,8 @@ fab.onclick = ()=>{
 (function(){
   const input = document.getElementById('map-search-input');
   const results = document.getElementById('map-search-results');
-  function renderResults(v){
-    const hits = SEARCH_INDEX.filter(x=>x.label.toLowerCase().includes(v)).slice(0,8);
+  function renderResults(v, found){
+    const hits = (found || SEARCH_INDEX.filter(x=>x.label.toLowerCase().includes(v))).slice(0,8);
     results.innerHTML = hits.length ? hits.map(h=>`
       <div class="result" data-type="${h.type}" data-a="${h.abbr}" ${h.i!=null?`data-i="${h.i}"`:''}>
         <span class="tag ${h.type}">${h.type}</span>
@@ -1235,6 +1235,40 @@ fab.onclick = ()=>{
     if(!v){ results.classList.remove('open'); results.innerHTML=''; return; }
     renderResults(v);
   };
+  // Resolve typed text ("Austin", "Austin, TX", "portland oregon", "TX") to a
+  // place. One clear match opens it; several, or none, show in the dropdown.
+  const norm = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f.'\u2019]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+  const open = h => h.type==='site' ? selectState(byAbbr(h.abbr), h.i)
+    : h.type==='city' ? selectState(byAbbr(h.abbr), null, h.i) : selectState(byAbbr(h.abbr));
+  function goToPlace(text){
+    const q = norm(text);
+    if(!q) return;
+    const isState = t => STATES.find(s=>norm(s.name)===t || s.abbr.toLowerCase()===t);
+    let st = isState(q), hits = st ? [SEARCH_INDEX.find(h=>h.type==='state' && h.abbr===st.abbr)] : [];
+    if(!st){
+      // try the last 1-3 words as a state: "austin tx", "fargo north dakota"
+      const words = q.split(' ');
+      let pool = SEARCH_INDEX, name = q;
+      for(let n=Math.min(3,words.length-1); n>0 && !st; n--){
+        st = isState(words.slice(-n).join(' '));
+        if(st){ name = words.slice(0,-n).join(' '); pool = pool.filter(h=>h.abbr===st.abbr && h.type!=='state'); }
+      }
+      hits = pool.filter(h=>norm(h.label)===name);
+      if(!hits.length) hits = pool.filter(h=>norm(h.label).includes(name));
+      if(!hits.length && st) hits = SEARCH_INDEX.filter(h=>norm(h.label)===q);
+    }
+    if(hits.length===1){ input.value=''; results.classList.remove('open'); open(hits[0]); return; }
+    input.value = text;
+    renderResults(norm(text), hits);
+    if(!hits.length && st){
+      selectState(st);
+      results.innerHTML = `<div class="empty">“${esc(text)}” isn’t on Pinpoint yet, so here’s ${esc(st.name)}.</div>`;
+    }
+  }
+  const asked = new URLSearchParams(location.search).get('place');
+  // Wait for the state outlines so the camera frames the real shape.
+  if(asked) loadStateGeoJson().then(()=>{ if(!CURRENT_STATE) goToPlace(asked.slice(0,80)); });
+  input.addEventListener('keydown', e=>{ if(e.key==='Enter') goToPlace(input.value); });
   input.addEventListener('keydown', e=>{ if(e.key==='Escape'){ input.value=''; results.classList.remove('open'); input.blur(); } });
   input.addEventListener('focus', ()=>{ if(input.value.trim()) results.classList.add('open'); });
   document.addEventListener('click', e=>{
